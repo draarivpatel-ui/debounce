@@ -59,15 +59,22 @@ func (d *timeoutDebouncer) add(f func()) {
 
 	now := time.Now()
 
+	// The deadline has passed, so the pending timer has fired or is about to.
+	// Rescheduling here would postpone the call past the timeout, so only
+	// replace the function to run.
+	if d.timeout > 0 && !d.deadline.IsZero() && !now.Before(d.deadline) {
+		d.f = f
+		return
+	}
+
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil
 	}
 
-	// A zero or expired deadline starts a new burst. Keeping the existing
-	// deadline otherwise is what bounds the wait for a continuously called
-	// function.
-	if d.timeout > 0 && (d.deadline.IsZero() || !now.Before(d.deadline)) {
+	// A zero deadline starts a new burst. Keeping the existing deadline
+	// otherwise is what bounds the wait for a continuously called function.
+	if d.timeout > 0 && d.deadline.IsZero() {
 		d.deadline = now.Add(d.timeout)
 	}
 
@@ -76,9 +83,6 @@ func (d *timeoutDebouncer) add(f func()) {
 		if remaining := d.deadline.Sub(now); remaining < delay {
 			delay = remaining
 		}
-	}
-	if delay < 0 {
-		delay = 0
 	}
 
 	d.f = f

@@ -16,14 +16,14 @@ func TestDebounceTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var (
 			calls   atomic.Int32
-			firedAt time.Duration
+			firedAt atomic.Int64
 			start   = time.Now()
 		)
 
 		debounced := debounce.NewWithTimeout(100*time.Millisecond, 250*time.Millisecond)
 		record := func() {
 			calls.Add(1)
-			firedAt = time.Since(start)
+			firedAt.Store(int64(time.Since(start)))
 		}
 
 		// Keep calling more often than the debounce interval. Without a
@@ -40,8 +40,8 @@ func TestDebounceTimeout(t *testing.T) {
 		if got := calls.Load(); got != 1 {
 			t.Fatalf("expected the function to run once at the timeout, got %d", got)
 		}
-		if firedAt != 250*time.Millisecond {
-			t.Fatalf("expected the function to run at 250ms, ran at %v", firedAt)
+		if got := time.Duration(firedAt.Load()); got != 250*time.Millisecond {
+			t.Fatalf("expected the function to run at 250ms, ran at %v", got)
 		}
 
 		// After the timeout fires, a new burst gets a fresh deadline.
@@ -96,4 +96,20 @@ func TestDebounceTimeoutDisabled(t *testing.T) {
 			t.Fatalf("expected one run after calls stop, got %d", got)
 		}
 	})
+}
+
+func TestDebounceTimeoutContinuousCalls(t *testing.T) {
+	var calls atomic.Int32
+	debounced := debounce.NewWithTimeout(20*time.Millisecond, 50*time.Millisecond)
+	f := func() { calls.Add(1) }
+
+	for start := time.Now(); time.Since(start) < time.Second; {
+		debounced(f)
+	}
+
+	// 20 periods fit in a second. Allow for slow machines, but the function
+	// must keep running while the calls never pause.
+	if got := calls.Load(); got < 8 {
+		t.Fatalf("expected the function to run about every 50ms, got %d runs in 1s", got)
+	}
 }
